@@ -5,6 +5,7 @@ require 'httparty'
 require 'json'
 require 'parallel'
 require 'logger'
+require 'net/http'
 
 
 
@@ -16,7 +17,8 @@ module CoinjarTriangleArbitrage
   MIN_PROFIT = 5.0
   COMMISION = 0.999
   LOG = Logger.new('trades.log')
-  PRODUCTS = JSON.parse(HTTParty.get('https://api.exchange.coinjar.com/products',format: :plain,headers: {'accept' => 'application/json'}).body)
+  PRODUCTS = JSON.parse(Net::HTTP.get(URI.parse('https://api.exchange.coinjar.com/products')))
+  #,headers: {'accept' => 'application/json'}).body)
   class PublicClient
     include HTTParty
     headers {'accept' => 'application/json'}
@@ -24,8 +26,8 @@ module CoinjarTriangleArbitrage
     end
     def get_all_products
       begin
-        request = self.class.get('https://api.exchange.coinjar.com/products',format: :plain)
-        response = request.body.to_s
+        request = Net::HTTP.get(URI.parse('https://api.exchange.coinjar.com/products'),format: :plain)
+        response = request
         # puts "all products response is #{response}"
         return JSON.parse(response)
       rescue
@@ -37,8 +39,8 @@ module CoinjarTriangleArbitrage
     end
     def ticker(id)
       id = id.to_s.upcase
-      request = self.class.get("https://data.exchange.coinjar.com/products/#{id}/ticker",format: :plain)
-      response = request.body.to_s
+      response = Net::HTTP.get(URI.parse("https://data.exchange.coinjar.com/products/#{id}/ticker"))
+      # response = request.body.to_s
       # puts "ticker response is #{response} and id is #{id}"
       JSON.parse(response)
     end
@@ -291,8 +293,59 @@ module CoinjarTriangleArbitrage
       @all_products = PRODUCTS
       @all_product_ids = @all_products.map { |currency| currency["name"] }
     end
+    def arb_calc(chain)
+      if chain.chain_args[:start_trade_direction] == :buy && chain.chain_args[:middle_trade_direction] == :sell && chain.chain_args[:ending_trade_direction] == :sell
+        if chain.ticker_one.to_f < chain.ticker_three.to_f && chain.ticker_two.to_f > (chain.ticker_one.to_f / chain.ticker_three.to_f)
+          return true
+        else
+          return false
+        end
+      elsif chain.chain_args[:start_trade_direction] == :buy && chain.chain_args[:middle_trade_direction] == :buy && chain.chain_args[:ending_trade_direction] == :sell
+        if chain.ticker_one.to_f < chain.ticker_three.to_f && chain.ticker_two.to_f < (chain.ticker_one.to_f / chain.ticker_three.to_f)
+          return true
+        else
+          return false
+        end
+      elsif chain.chain_args[:start_trade_direction] == :buy && chain.chain_args[:middle_trade_direction] == :buy && chain.chain_args[:ending_trade_direction] == :buy
+        if chain.ticker_one.to_f > chain.ticker_three.to_f && chain.ticker_two.to_f < (chain.ticker_one.to_f / chain.ticker_three.to_f)
+          return true
+        else
+          return false
+        end
+      elsif chain.chain_args[:start_trade_direction] == :buy && chain.chain_args[:middle_trade_direction] == :sell && chain.chain_args[:ending_trade_direction] == :buy
+        if chain.ticker_one.to_f > chain.ticker_three.to_f && chain.ticker_two.to_f > (chain.ticker_one.to_f / chain.ticker_three.to_f)
+          return true
+        else
+          return false
+        end
+      elsif chain.chain_args[:start_trade_direction] == :sell && chain.chain_args[:middle_trade_direction] == :buy && chain.chain_args[:ending_trade_direction] == :buy
+        if chain.ticker_one.to_f > chain.ticker_three.to_f && chain.ticker_two.to_f < (chain.ticker_one.to_f / chain.ticker_three.to_f)
+          return true
+        else
+          return false
+        end
+      elsif chain.chain_args[:start_trade_direction] == :sell && chain.chain_args[:middle_trade_direction] == :sell && chain.chain_args[:ending_trade_direction] == :buy
+        if chain.ticker_one.to_f > chain.ticker_three.to_f && chain.ticker_two.to_f > (chain.ticker_one.to_f / chain.ticker_three.to_f)
+          return true
+        else
+          return false
+        end
+      elsif chain.chain_args[:start_trade_direction] == :sell && chain.chain_args[:middle_trade_direction] == :sell && chain.chain_args[:ending_trade_direction] == :sell
+        if chain.ticker_one.to_f < chain.ticker_three.to_f && chain.ticker_two.to_f > (chain.ticker_one.to_f / chain.ticker_three.to_f)
+          return true
+        else
+          return false
+        end
+      else
+        raise "unknown trade sequence combination start: #{chain.chain_args[:start_trade_direction] } middle: #{chain.chain_args[:middle_trade_direction]} ending: #{chain.chain_args[:ending_trade_direction]}"
+      end
+      # raise "start trade direction is not buy or sell"
+      # raise "middle trade direction is not buy or sell"
+      # raise "ending trade direction is not buy or sell"
+
+    end
     def run
-      ChainFactory.new(@public_client,@all_product_ids,@all_products).build_chains.map{|chain| chain.ticker_one.to_f < chain.ticker_three.to_f && chain.ticker_two.to_f > (chain.ticker_one.to_f / chain.ticker_three.to_f)}.max {|chain| chain.profit <=> chain.profit}
+      ChainFactory.new(@public_client,@all_product_ids,@all_products).build_chains.select {|chain| arb_calc(chain)}.max{|chain| chain.profit <=> chain.profit}
     end
   end
   class Trader
@@ -358,6 +411,10 @@ won = false
 puts "starting now"
 while CoinjarTriangleArbitrage::TRADING || !won
   winner = CoinjarTriangleArbitrage::Scout.new.run
+  if !winner
+    puts "no winners found"
+    exit
+  end
   if winner.profit > 0
     won = true
     CoinjarTriangleArbitrage::LOG.info "INITIAL STAKE"
