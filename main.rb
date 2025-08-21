@@ -94,7 +94,7 @@ module CoinjarTriangleArbitrage
     end
     #BTC/GBP - BTC base - GBP pair
     def pair_to_base(base,pair)
-      1 / @public_client.ticker("#{base}#{pair}")["ask"].to_f * 1
+      1 / @public_client.ticker("#{base}#{pair}")["ask"].to_f
     end
     def base_to_pair(base,pair)
       @public_client.ticker("#{base}#{pair}")["ask"].to_f
@@ -106,29 +106,39 @@ module CoinjarTriangleArbitrage
       if direction == :buy
         return pair_to_base(pair[0].upcase,pair[1].upcase)
       elsif direction == :sell
-        return base_to_pair(pair[0].upcase,pair[1].upcase)
+        return pair_to_base(pair[0].upcase,pair[1].upcase) #this has changed becuase im dividing in def trade_link
+        # return base_to_pair(pair[0].upcase,pair[1].upcase)
       end
+    end
+    def trade_link(amount,trade_direction,price)
+
+      if trade_direction == :buy
+        amount / price
+      elsif trade_direction == :sell
+        amount * price
+      end
+
     end
     def calculate_result
       @ticker_one = @public_client.ticker("#{@chain_args[:start][0]}#{@chain_args[:start][1]}")["ask"].to_f
       @ticker_two = @public_client.ticker("#{@chain_args[:middle][0]}#{@chain_args[:middle][1]}")["ask"].to_f
       @ticker_three = @public_client.ticker("#{@chain_args[:ending][0]}#{@chain_args[:ending][1]}")["ask"].to_f
 
-      @trade_one_quote = get_quote_based_on_trade_direction(@chain_args[:start],@chain_args[:start_trade_direction])
-      @trade_two_quote = get_quote_based_on_trade_direction(@chain_args[:middle],@chain_args[:middle_trade_direction])
-      @trade_three_quote = get_quote_based_on_trade_direction(@chain_args[:ending],@chain_args[:ending_trade_direction])
+      @trade_one_quote = #get_quote_based_on_trade_direction(@chain_args[:start],@chain_args[:start_trade_direction])
+      @trade_two_quote = #get_quote_based_on_trade_direction(@chain_args[:middle],@chain_args[:middle_trade_direction])
+      @trade_three_quote =# get_quote_based_on_trade_direction(@chain_args[:ending],@chain_args[:ending_trade_direction])
 
-      @trade_one_amount = FIAT_DECIMAL_INITIAL_AMOUNT * @trade_one_quote
+      @trade_one_amount = trade_link(FIAT_DECIMAL_INITIAL_AMOUNT,@chain_args[:start_trade_direction],@ticker_one)
       @trade_one_amount = @trade_one_amount.truncate(@public_client.get_precision(@chain_args[:start],@chain_args[:start_trade_direction]))
       @trade_one_amount = @trade_one_amount.truncate(@public_client.get_tick_size(@chain_args[:start]))
       @trade_one_result = @trade_one_amount * COMMISION
 
-      @trade_two_amount = @trade_one_result * @trade_two_quote
+      @trade_two_amount = trade_link(@trade_one_result,@chain_args[:middle_trade_direction],@ticker_two)
       @trade_two_amount = @trade_two_amount.truncate(@public_client.get_precision(@chain_args[:middle],@chain_args[:middle_trade_direction]))
       @trade_two_amount = @trade_two_amount.truncate(@public_client.get_tick_size(@chain_args[:middle]))
       @trade_two_result = @trade_two_amount * COMMISION
 
-      @trade_three_amount = @trade_two_result * @trade_three_quote
+      @trade_three_amount = trade_link(@trade_two_result,@chain_args[:ending_trade_direction],@ticker_three)
       @trade_three_amount = @trade_three_amount.truncate(@public_client.get_precision(@chain_args[:ending],@chain_args[:ending_trade_direction]))
       @trade_three_amount = @trade_three_amount.truncate(@public_client.get_tick_size(@chain_args[:ending]))
       @trade_three_result = @trade_three_amount * COMMISION
@@ -237,10 +247,14 @@ module CoinjarTriangleArbitrage
     def determine_buy_or_sell(pair)
       if pair[1] == @start_currency
         return :buy
+      elsif pair[0] == @start_currency
+        return :sell
       elsif pair[0] == @end_currency
+        return :sell
+      elsif pair[1] == @end_currency
         return :buy
       else
-        return :sell
+        raise "couldnt determine buy or sell for #{pair}"
       end
     end
     def determine_middle_buy_or_sell(start,middle)
